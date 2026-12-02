@@ -69,12 +69,16 @@ loop safely.
 how to supervise: the `wait --after` loop, what to do in each state, reviewing the bridge-measured
 diff instead of trusting the worker's claims, correcting in the same session, and merging.
 
+It uses the shared Agent Skills format, so one copy works across supervisors:
+
 ```sh
+mkdir -p ~/.agents/skills ~/.claude/skills
+ln -s "$PWD/skills/shrimp-pi" ~/.agents/skills/shrimp-pi   # Pi, Codex, Vibe and other Agent Skills tools
 ln -s "$PWD/skills/shrimp-pi" ~/.claude/skills/shrimp-pi   # Claude Code
-ln -s "$PWD/skills/shrimp-pi" ~/.codex/skills/shrimp-pi    # Codex
 ```
 
-Other agents can be pointed at the same file from their `AGENTS.md` or system prompt.
+Pi also reads `~/.pi/agent/skills/` and Vibe `~/.vibe/skills/`. Agents without skill support can be
+pointed at the same file from their `AGENTS.md` or system prompt.
 
 ## Milestones: one plan, many workers
 
@@ -94,7 +98,8 @@ inside the project (ignored by git) and applies the rules that change it:
   spending an attempt. A task that ran out of room hands the rest to a continuation.
 
 ```sh
-ln -s "$PWD/skills/milestone" ~/.claude/skills/milestone   # next to the shrimp-pi skill
+ln -s "$PWD/skills/milestone" ~/.agents/skills/milestone   # next to the shrimp-pi skill
+ln -s "$PWD/skills/milestone" ~/.claude/skills/milestone
 ```
 
 The script needs Python 3.9+ and git and nothing from this repository's Node code, so the same
