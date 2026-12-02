@@ -40,6 +40,7 @@ import {
 import { buildResumeNotice, buildTaskPrompt, parseAgentReport, type ParsedReport } from './prompt.ts';
 import { applyAccept, pidNamespace, readPidFile, BridgeError } from './worker.ts';
 import { appendLine, atomicWrite, clampInt, errMessage, nowIso, truncate } from './util.ts';
+import { LoopWatch, callFingerprint, hashWorkspaceFile, isEditTool, type LoopSignal } from './loopwatch.ts';
 
 export type DaemonOptions = { workerId: string; stateDir: string; recover: boolean };
 
@@ -86,6 +87,7 @@ export class WorkerDaemon {
   #lastAssistantStop: string | null = null;
   #lastAssistantError: string | null = null;
   #usage = emptyUsage();
+  #loop: LoopWatch;
 
   constructor(opts: DaemonOptions) {
     this.#opts = opts;
@@ -98,6 +100,7 @@ export class WorkerDaemon {
     this.#calls = state.tool.calls;
     this.#failures = state.tool.failures;
     this.#consecutive = state.tool.consecutiveFailures;
+    this.#loop = new LoopWatch(this.#config.limits.loopRepeatThreshold ?? 4);
     this.#usage = state.usage;
   }
 
@@ -372,6 +375,7 @@ export class WorkerDaemon {
   // ---------------------------------------------------------------- runs
 
   #newRun(kind: RunRecord['kind']): ActiveRun {
+    this.#loop.reset();
     const record: RunRecord = {
       index: this.#state.runs.length + 1,
       startedAt: nowIso(),
@@ -741,14 +745,26 @@ export class WorkerDaemon {
         const message = event.message as Record<string, unknown> | undefined;
         if (!message || message.role !== 'assistant') return;
         const text = extractAssistantText(message);
-        if (text.trim().length > 0) this.#lastAssistantText = text;
+        if (text.trim().length > 0) {
+          this.#lastAssistantText = text;
+          // Visible mid-run to `status` and `watch`; the run's evaluation overwrites it at the end.
+          await this.#mutate((state) => {
+            state.lastAssistantText = truncate(text, 2000);
+          });
+        }
         this.#lastAssistantStop = typeof message.stopReason === 'string' ? message.stopReason : null;
         this.#lastAssistantError = typeof message.errorMessage === 'string' ? message.errorMessage : null;
         return;
       }
       case 'tool_execution_start': {
         const id = typeof event.toolCallId === 'string' ? event.toolCallId : null;
-        if (id) this.#toolArgs.set(id, (event.args ?? {}) as Record<string, unknown>);
+        const args = (event.args ?? {}) as Record<string, unknown>;
+        if (id) this.#toolArgs.set(id, args);
+        // Content before an edit, so an edit that restores it is recognised.
+        const toolName = typeof event.toolName === 'string' ? event.toolName : '';
+        if (this.#loop.enabled && isEditTool(toolName) && typeof args.path === 'string') {
+          await this.#raiseLoop(this.#loop.observeFile(args.path, hashWorkspaceFile(this.#paths.workspace, args.path)));
+        }
         return;
       }
       case 'tool_execution_end':
@@ -792,6 +808,7 @@ export class WorkerDaemon {
       durationMs: typeof event.durationMs === 'number' ? event.durationMs : null,
       target,
       outputExcerpt: excerpt ? truncate(excerpt, 500) : null,
+      fingerprint: callFingerprint(toolName, target, event.isError === true, excerpt),
     };
     this.#calls += 1;
     if (evidence.isError) {
@@ -803,12 +820,32 @@ export class WorkerDaemon {
     await this.#mutate((state) => {
       pushEvidence(state, evidence, this.#config.limits.maxEvidence);
     });
+    // Edits to one file are normal work; for edits only a return to old content counts.
+    if (!isEditTool(toolName)) {
+      await this.#raiseLoop(this.#loop.observeCall(evidence.fingerprint as string, `${toolName} ${target ?? ''}`.trim()));
+    } else if (!evidence.isError && typeof args.path === 'string') {
+      await this.#raiseLoop(this.#loop.observeFile(args.path, hashWorkspaceFile(this.#paths.workspace, args.path)));
+    }
     const threshold = clampInt(this.#config.limits.toolFailureThreshold, 1, 1000, 5);
     if (evidence.isError && this.#consecutive >= threshold && !this.#pendingAbort && this.#run && !this.#stopping) {
       this.log(`consecutive tool failures reached ${threshold}; aborting the run`, { toolName, target });
       // Deliberately not awaited: see #sendAbortRequest.
       void this.#sendAbortRequest('tool_failure_threshold');
     }
+  }
+
+  /**
+   * A loop signal is a warning: the state stays RUNNING, the revision moves on so that
+   * `wait --after` wakes the supervisor, and the next transition clears it.
+   */
+  async #raiseLoop(signal: LoopSignal | null): Promise<void> {
+    if (!signal || !this.#run || this.#stopping) return;
+    this.log(`possible loop: ${signal.reason}`, { count: signal.count, message: signal.message });
+    await this.#mutate((state) => {
+      if (state.state !== 'RUNNING') return;
+      state.revision += 1;
+      setAttention(state, 'possible_loop', signal.reason, signal.message);
+    });
   }
 
   async #handleChildExit(info: ChildExit): Promise<void> {
@@ -1029,10 +1066,13 @@ export class WorkerDaemon {
       // re-reading this.#run after the await.
       run.record.interventionCount += 1;
       const disposition = ((reply.data ?? {}) as Record<string, unknown>).disposition as string | null;
+      // A steer answers a loop warning: clear it and let the detector judge the new direction.
+      this.#loop.reset();
       await this.#mutate((state) => {
         pushIntervention(state, 'steer', text);
         const current = state.runs[state.runs.length - 1];
         if (current) current.interventionCount += 1;
+        if (state.attention?.kind === 'possible_loop') clearAttention(state);
       });
       return { mode: 'steer', disposition };
     }

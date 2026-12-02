@@ -19,6 +19,8 @@ repository and a Pi RPC child it never has to babysit.
 | `src/lib/git.ts` | host side | hardened git inspection and the private clone |
 | `src/lib/sandbox.ts` | host side | bubblewrap argv, startup probe, fail-closed decisions |
 | `src/lib/report.ts` | CLI side | review document: git facts + untrusted claims + observed evidence |
+| `src/lib/loopwatch.ts` | inside the daemon | warn-only loop detection per run: repeated identical calls, files edited back to earlier content; raises `possible_loop` attention without changing state |
+| `src/lib/watch.ts` | CLI side | human views (`ps`, `watch`) built only from `state.json` files |
 | `src/lib/metrics.ts` | pure function | observation-only metrics (elapsed/run seconds, tool failures, retained history); `supervisorTokens`, `testsPassed` and `testsFailed` stay `null` because the bridge cannot observe them |
 
 ## State directory layout

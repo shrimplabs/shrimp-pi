@@ -49,7 +49,9 @@ while [ "$turn" -lt "$MAX_TURNS" ]; do
       break
       ;;
     RUNNING)
-      : # still working; the loop waits again
+      # Still working. A possible_loop attention is a warning from the bridge's loop detector:
+      # the supervisor decides whether to steer, stop, or keep waiting.
+      printf '%s' "$out" | jq -r 'select(.attention.kind == "possible_loop") | "possible loop: \(.attention.message)"' >&2
       ;;
     COMPLETED | STOPPED)
       break

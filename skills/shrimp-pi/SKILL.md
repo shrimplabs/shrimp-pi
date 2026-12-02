@@ -43,6 +43,7 @@ Then act on `state`:
 | state | meaning | do |
 | --- | --- | --- |
 | `RUNNING` | still working (timed out) | `wait` again with the same `--after` |
+| `RUNNING`, `attention.kind: possible_loop` | the bridge saw the worker repeat the same call with the same result (`repeated_tool_call`) or undo and redo an edit (`edit_oscillation`); it is only a warning | read `attention.message`, and `status` (`evidence`, `lastAssistantText`) if needed. If it really is stuck, `steer` it with a different approach or `stop` it; if it is legitimately re-running something, `wait` again with the new `--after`. Tell the user either way |
 | `REVIEW_REQUIRED` | worker says it is done | **review** (below) |
 | `BLOCKED` | worker asked a question, or `reason: missing_report` | read `attention.message` / `report.questions` (or `lastAssistantText` in `status`), then `steer` with the answer |
 | `BLOCKED`, `reason: output_truncated` | the model's reply hit its output-token limit (thinking included) before it finished | `steer` it to work in smaller steps (write big files in pieces, keep thinking short); for new workers raise `modelOptions.maxTokens` |
@@ -104,6 +105,8 @@ git -C /abs/path/to/repo merge --no-ff shrimp-pi/<id>     # or review/cherry-pic
 - `status <id>` — full state, the model it runs on (`model`), paths (`workspaceDir`, logs), usage, daemon liveness.
 - `stop <id>` — abort and end the worker; all work and logs are kept.
 - `list` — every worker in the state directory.
+- `ps` and `watch` are for the person beside you, not for you: suggest `shrimp-pi watch` in a
+  second terminal when the user wants to see what workers are doing.
 
 ## Rules
 

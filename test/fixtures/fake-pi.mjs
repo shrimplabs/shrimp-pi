@@ -200,6 +200,25 @@ function runScenario(kind) {
       send({ type: 'agent_start' });
       return;
     }
+    case 'loop': {
+      // Runs the same failing test five times with the same result (only the timing differs),
+      // then keeps working without settling: the loop detector must warn while RUNNING.
+      send({ type: 'agent_start' });
+      send({ type: 'message_end', message: assistantText('The test still fails, let me run it again.') });
+      for (let i = 0; i < 5; i += 1) {
+        const id = `loop-${i}`;
+        send({ type: 'tool_execution_start', toolCallId: id, toolName: 'bash', args: { command: 'npm test' } });
+        send({
+          type: 'tool_execution_end',
+          toolCallId: id,
+          toolName: 'bash',
+          result: { content: [{ type: 'text', text: `1 failing: expected 3, got 4 (${10 + i}ms)` }] },
+          isError: false,
+          durationMs: 10 + i,
+        });
+      }
+      return;
+    }
     case 'steer_reply': {
       send({ type: 'agent_start' });
       return;
@@ -324,6 +343,10 @@ function handle(command) {
       }
       if (scenario === 'hang') {
         runScenario('hang');
+        return;
+      }
+      if (scenario === 'loop') {
+        if (!steering) runScenario('loop');
         return;
       }
       if (scenario === 'idle_exit' && prompts > 1) {

@@ -15,7 +15,9 @@ export type AttentionKind =
   | 'failed'
   | 'completed'
   | 'stopped'
-  | 'interrupted';
+  | 'interrupted'
+  /** raised while RUNNING by the loop detector; a warning, the state does not change */
+  | 'possible_loop';
 
 export type Attention = {
   kind: AttentionKind;
@@ -59,6 +61,8 @@ export type ToolEvidence = {
   /** command / path argument when the tool exposed one */
   target: string | null;
   outputExcerpt: string | null;
+  /** tool + target + outcome hash; equal fingerprints are the same call with the same result */
+  fingerprint?: string;
 };
 
 export type RunRecord = {
@@ -228,5 +232,7 @@ export type BridgeConfig = {
     spawnAckSeconds: number;
     maxEvidence: number;
     maxEvents: number;
+    /** identical tool calls within the last 20 that raise possible_loop; 0 disables */
+    loopRepeatThreshold: number;
   };
 };

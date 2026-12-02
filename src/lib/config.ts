@@ -271,6 +271,7 @@ export function loadConfig(file: string): LoadedConfig {
       spawnAckSeconds: optNumber(limitsRaw.spawnAckSeconds, 'limits.spawnAckSeconds', sourcePath, 1, 600) ?? 60,
       maxEvidence: optNumber(limitsRaw.maxEvidence, 'limits.maxEvidence', sourcePath, 10, 5000) ?? 200,
       maxEvents: optNumber(limitsRaw.maxEvents, 'limits.maxEvents', sourcePath, 10, 5000) ?? 100,
+      loopRepeatThreshold: optNumber(limitsRaw.loopRepeatThreshold, 'limits.loopRepeatThreshold', sourcePath, 0, 20) ?? 4,
     },
   };
   return { config, warnings, sourcePath, detectedPi };

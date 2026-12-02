@@ -116,6 +116,7 @@ while :; do
   STATE=$(jq -r .state <<<"$OUT"); REV=$(jq -r .revision <<<"$OUT")
   case "$STATE" in
     REVIEW_REQUIRED) bin/shrimp-pi review "$ID" | jq '{diffPath, agentClaims, filesChanged}' ;;
+    RUNNING)         jq -r 'select(.attention.kind=="possible_loop") | "possible loop: \(.attention.message)"' <<<"$OUT" ;;
     BLOCKED)         bin/shrimp-pi steer "$ID" --message "answer: …" ;;   # then keep waiting
     FAILED)          bin/shrimp-pi recover "$ID" && bin/shrimp-pi steer "$ID" --message "resume: …" ;;
     COMPLETED)       break ;;
@@ -124,6 +125,28 @@ while :; do
   esac
 done
 ```
+
+## Watching workers
+
+The supervisor sees JSON; the person beside it can watch in a second terminal:
+
+```sh
+shrimp-pi ps          # one row per worker: state, run time, calls, failures, last activity, FLAG
+shrimp-pi watch       # live feed of every worker; `watch <id>` for one
+```
+
+```
+14:02:11  a3f9c2d1  bash   npm test                                  ✓ 2.1s  ×3 same result
+14:02:15  a3f9c2d1  » The test still fails, let me run it again.
+14:02:18  a3f9c2d1  ⚠ possible loop: the same call returned the same result 4 times in the last 9 tool calls: bash npm test
+14:03:40  7c01e5b2  ── RUNNING → REVIEW_REQUIRED: agent reported review
+```
+
+Both only read the workers' state files. The loop detector behind the warning runs in each
+daemon: the same call with the same result `limits.loopRepeatThreshold` times (default 4) in
+the last 20 calls, or a file edited back to earlier content twice. It raises attention
+`possible_loop` and wakes `wait --after`, but never stops or steers the worker; that stays the
+supervisor's call.
 
 ## Commands
 
@@ -137,7 +160,9 @@ done
 | `accept <id> [--note] [--force]` | Records supervisor acceptance (`COMPLETED`). Never merges, never deletes. |
 | `stop <id>` | Abort, close stdin, then TERM/KILL the process group. Preserves all work. Ends the daemon. |
 | `recover <id>` | After a crash: reopen the **same** session file, report interrupted work, replay nothing; then `steer` to resume. |
-| `list` | Summarise every worker in the state directory. |
+| `list` | Summarise every worker in the state directory (JSON, including tool counts, last activity and flags). |
+| `ps [--all] [--json]` | For the person watching: one table row per worker with state, run time, tool calls, failures, last activity and a flag column. |
+| `watch [<id>] [--once]` | For the person watching: a live feed of every worker's tool calls (with repeats marked), replies, state changes and loop warnings. Read-only. |
 
 Aliases exist for callers that prefer them (`spawn_worker`, `worker_status`, `steer_worker`,
 `wait_for_worker`, `review_worker`, `stop_worker`, `recover_worker`, `accept_worker`).
@@ -167,7 +192,7 @@ the same installation and later edits only affect new workers. Every field
 | `sandbox.mode` | `bubblewrap` (Linux default), `seatbelt` (macOS default), `external` (with `sandbox.launcher`), or `disabled` (needs `--no-sandbox`). |
 | `sandbox.minimalEtc` | Default `true`: bind only DNS/cert/passwd files from `/etc`. `false` binds all of `/etc` read-only. |
 | `sandbox.mdns` | Default `false`. Linux only: `true` binds the host's Avahi socket (`/run/avahi-daemon/socket`) read-only so `.local` names such as `http://gpu-box.local:8080/v1` resolve inside the sandbox. Avahi also lets a client browse and publish services on the LAN, so it stays opt-in; an IP address in `baseUrl` needs nothing. |
-| `limits.*` | `toolFailureThreshold`, `waitTimeoutSeconds`, `maxWaitSeconds`, `runTimeoutSeconds`, `spawnAckSeconds`, `maxEvidence`. |
+| `limits.*` | `toolFailureThreshold`, `waitTimeoutSeconds`, `maxWaitSeconds`, `runTimeoutSeconds`, `spawnAckSeconds`, `maxEvidence`, `loopRepeatThreshold` (identical calls in 20 that raise `possible_loop`, default 4, `0` turns the loop detector off). |
 
 ## What the worker can and cannot see
 
@@ -219,7 +244,8 @@ you explicitly supply at spawn is treated as trusted for clone/checkout.
 | `state: FAILED`, `reason: daemon_lost` | The daemon died. `recover <id>` then `steer <id> --message "resume: …"`. |
 | `state: BLOCKED`, `reason: missing_report` | The agent settled without the JSON report; read `lastAssistantText` in `status` and steer it. |
 | `state: BLOCKED`, `reason: output_truncated` | The model's reply hit its output-token limit (`modelOptions.maxTokens`, thinking included) before it could report. Steer it to work in smaller steps, or raise the limit for new workers. Workers are told their limit in the task prompt. |
-| Worker seems stuck | `status <id>` shows `daemon.responsive`; raw frames are in `<worker>/logs/rpc-pi-*.jsonl` and `pi-stderr.log`. |
+| Worker seems stuck | `shrimp-pi watch <id>` shows what it is doing live; `ps` flags possible loops. `status <id>` shows `daemon.responsive`; raw frames are in `<worker>/logs/rpc-pi-*.jsonl` and `pi-stderr.log`. |
+| `attention.kind: possible_loop` while `RUNNING` | The same call returned the same result `loopRepeatThreshold` times in 20 calls, or a file was edited back to earlier content twice. A warning only: the worker keeps running. Steer it, stop it, or wait again with `--after`. |
 
 Development: `node --test test/*.test.ts` (tests create their own temporary repositories and
 never touch `/workspace`). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.

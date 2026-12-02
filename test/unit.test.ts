@@ -291,7 +291,7 @@ test('repository inspection requires commits and reports a dirty source', async 
 test('the launcher and CLI run on the built-in type stripper without a build step', () => {
   const result = spawnSync(process.execPath, [path.resolve('src', 'cli.ts'), 'help'], { encoding: 'utf8', timeout: 30_000 });
   assert.equal(result.status, 0, result.stderr);
-  for (const command of ['spawn', 'status', 'steer', 'wait', 'review', 'stop', 'recover', 'accept', 'list']) {
+  for (const command of ['spawn', 'status', 'steer', 'wait', 'review', 'stop', 'recover', 'accept', 'list', 'ps', 'watch']) {
     assert.ok(result.stdout.includes(command), `help must document ${command}`);
   }
   for (const option of ['--repo', '--task', '--config', '--state-dir', '--timeout', '--after', '--message-file', '--no-sandbox', '--note', '--force', '--label']) {

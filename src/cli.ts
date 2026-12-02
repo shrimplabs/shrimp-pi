@@ -38,6 +38,7 @@ import {
   type DaemonStatus,
 } from './lib/worker.ts';
 import { buildReview } from './lib/report.ts';
+import { currentRunStartedAt, lastActivityAt, listWorkers, psRows, renderPsTable, Watcher, workerFlag } from './lib/watch.ts';
 import { atomicWrite, clampInt, errMessage, isNotFound, sha256 } from './lib/util.ts';
 import type { WorkerState } from './lib/types.ts';
 
@@ -127,7 +128,20 @@ COMMANDS
       wait for you to steer. The original task and its tool commands are never replayed.
 
   list
-      Summarize every worker in the state directory.
+      Summarize every worker in the state directory (JSON).
+
+  ps [--all] [--json]
+      For the person watching: a table of workers with state, current run time, tool calls,
+      failures, time since last activity and a FLAG column (possible loop, repeated failures,
+      attention). Hides COMPLETED and STOPPED workers unless --all. Human text by default.
+
+  watch [<worker-id>] [--interval <seconds>] [--backlog <n>] [--once]
+      For the person watching: a live, human-readable feed of every worker (or one): each
+      tool call with its outcome and repeats, the worker's replies, state changes and loop
+      warnings. Reads state files only; the supervisor is not involved. Ctrl-C to stop.
+        --interval <seconds>  How often to look for changes. Default 1
+        --backlog <n>         Recent tool calls shown per worker on start. Default 3
+        --once                Print the current view and exit
 
 CONFIG
   Lookup for spawn: --config <file>, else $SHRIMP_PI_CONFIG, else
@@ -142,9 +156,13 @@ STATE MODEL
   CREATED -> RUNNING -> REVIEW_REQUIRED | BLOCKED | FAILED | STOPPED; REVIEW_REQUIRED ->
   COMPLETED only through an explicit "accept" after review. COMPLETED/FAILED/STOPPED are
   terminal (spawn a new worker). BLOCKED can be resumed with steer; FAILED with recover.
+  While RUNNING the loop detector may raise attention "possible_loop" (same call, same result
+  limits.loopRepeatThreshold times in 20 calls, default 4; or a file edited back to old
+  content twice). It is a warning: the state stays RUNNING and the revision moves on, so
+  "wait --after" wakes you. Steer or stop the worker, or wait again with --after.
 
 OUTPUT
-  stdout: one JSON document. stderr: {"ok":false,"error":...,"code":...}. Exit 0 on success,
+  stdout: one JSON document (ps and watch print human text). stderr: {"ok":false,"error":...,"code":...}. Exit 0 on success,
   1 on error. Timeouts are not errors: inspect "outcome" in the JSON.`;
 
 type Flags = Record<string, string | boolean>;
@@ -584,41 +602,62 @@ async function cmdStatus(positionals: string[], flags: Flags): Promise<void> {
 
 async function cmdList(flags: Flags): Promise<void> {
   const dir = stateDir(flags);
-  const root = path.join(dir, 'workers');
-  const workers: unknown[] = [];
-  let entries: string[] = [];
-  try {
-    entries = fs.readdirSync(root);
-  } catch {
-    entries = [];
-  }
-  for (const entry of entries) {
-    if (!/^[0-9a-f-]{36}$/.test(entry)) continue;
-    let id: string;
-    try {
-      id = assertSafeWorkerId(entry);
-    } catch {
-      continue;
-    }
-    const paths = workerPaths(dir, id);
-    const state = readState(paths.stateFile);
-    if (!state) continue;
-    workers.push({
-      workerId: id,
-      label: state.label,
-      model: workerModel(paths.configSnapshot)?.model ?? null,
-      state: state.state,
-      revision: state.revision,
-      attention: state.attention?.kind ?? null,
-      reason: state.attention?.reason ?? null,
-      updatedAt: state.updatedAt,
-      repo: state.repo,
-      branch: state.branch,
-      workerDir: paths.root,
-    });
-  }
-  workers.sort((a, b) => String((b as { updatedAt: string }).updatedAt).localeCompare(String((a as { updatedAt: string }).updatedAt)));
+  const workers = listWorkers(dir).map(({ id, root, state }) => ({
+    workerId: id,
+    label: state.label,
+    model: workerModel(path.join(root, 'config.json'))?.model ?? null,
+    state: state.state,
+    revision: state.revision,
+    attention: state.attention?.kind ?? null,
+    reason: state.attention?.reason ?? null,
+    updatedAt: state.updatedAt,
+    runStartedAt: currentRunStartedAt(state),
+    lastActivityAt: lastActivityAt(state),
+    toolCalls: state.tool.calls,
+    toolFailures: state.tool.failures,
+    flag: workerFlag(state) || null,
+    repo: state.repo,
+    branch: state.branch,
+    workerDir: root,
+  }));
   emit({ ok: true, stateDir: dir, count: workers.length, workers });
+}
+
+/** Human view: one row per worker. --json prints the same rows as JSON. */
+async function cmdPs(flags: Flags): Promise<void> {
+  const rows = psRows(listWorkers(stateDir(flags)), Date.now(), flags.all === true);
+  if (flags.json === true) {
+    emit({ ok: true, count: rows.length, workers: rows });
+    return;
+  }
+  process.stdout.write(`${renderPsTable(rows, useColor())}\n`);
+}
+
+/** Human view: a live feed of every worker (or one) until interrupted. */
+async function cmdWatch(positionals: string[], flags: Flags): Promise<void> {
+  const dir = stateDir(flags);
+  const only = positionals[0] ? needWorkerId(positionals, 'watch') : null;
+  const intervalMs = clampInt(Number(flagString(flags, 'interval') ?? 1) * 1000, 200, 60_000, 1000);
+  const watcher = new Watcher({ color: useColor(), backlog: clampInt(flagString(flags, 'backlog') ?? 3, 0, 200, 3) });
+  const tick = () => {
+    const workers = listWorkers(dir).filter((w) => !only || w.id === only);
+    for (const line of watcher.update(workers)) process.stdout.write(`${line}\n`);
+  };
+  tick();
+  if (flags.once === true) return;
+  await new Promise<void>((resolve) => {
+    const timer = setInterval(tick, intervalMs);
+    const stop = () => {
+      clearInterval(timer);
+      resolve();
+    };
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+  });
+}
+
+function useColor(): boolean {
+  return process.stdout.isTTY === true && !process.env.NO_COLOR;
 }
 
 async function cmdWait(positionals: string[], flags: Flags): Promise<void> {
@@ -968,6 +1007,12 @@ async function main(): Promise<void> {
       return;
     case 'list':
       await cmdList(flags);
+      return;
+    case 'ps':
+      await cmdPs(flags);
+      return;
+    case 'watch':
+      await cmdWatch(positionals, flags);
       return;
     case 'wait':
       await cmdWait(positionals, flags);
