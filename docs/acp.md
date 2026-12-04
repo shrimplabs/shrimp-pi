@@ -31,10 +31,50 @@ use only, add `"apiKeyEnv": "MISTRAL_API_KEY"` and explicitly export that variab
 through the existing credential allowlist and is not persisted in config or argv.
 An API key may have different billing/allowances from a Vibe subscription.
 
-Subscription-login credential provisioning has **not been implemented or validated**. Do not
-assume this adapter uses a Vibe plan just because a personal `vibe` session works. Authentication
-failures surface at startup; there is no automatic login, personal credential discovery, or
-fallback to another provider. Never put credentials in task files or commit them.
+For Vibe 3.2.1's Keychain-backed browser login, the optional host wrapper
+`scripts/with-vibe-login.py` reads exactly Vibe's saved `MISTRAL_API_KEY` credential using
+Vibe's credential reader, then execs shrimp-pi with that credential in memory/environment.
+Despite the variable name, this is the credential saved by **your Vibe login**, not a newly
+created API key. It overrides an unrelated exported key. It never prints or writes the value,
+and the worker cannot access Keychain. Invoke it using Vibe's virtualenv Python:
+
+```sh
+/path/to/vibe-venv/bin/python /path/to/shrimp-pi/scripts/with-vibe-login.py \
+  /path/to/shrimp-pi/bin/shrimp-pi spawn --repo /path/to/repo \
+  --task /path/to/task.md --config /path/to/vibe-config.json
+```
+
+This route requires `apiKeyEnv: "MISTRAL_API_KEY"` in the config. OIDC token/refresh flows
+are not supported by this wrapper and fail explicitly. It does not inspect other credentials
+or switch providers. Subscription entitlements/billing remain Mistral's decision: an authenticated
+status is not proof of a particular allowance. Never put credentials in task files or commit them.
+
+### macOS sandbox entrypoint
+
+Vibe 3.2.1 defaults to Apple system certificate validation, which needs IPC not granted by our
+sandbox (`OSStatus -26276`). Do not disable TLS verification or grant general Keychain access.
+Use `scripts/vibe-acp-sandbox.py` as the entrypoint instead:
+
+```json
+{
+  "backend": "acp",
+  "provider": "mistral-vibe",
+  "apiKeyEnv": "MISTRAL_API_KEY",
+  "acp": {
+    "command": ["/path/to/vibe-venv/bin/python", "/path/to/shrimp-pi/scripts/vibe-acp-sandbox.py", "/absolute/path/vibe-acp"],
+    "permissionPolicy": "allow_once"
+  },
+  "runtimePaths": ["/path/to/vibe-venv", "/path/to/python-installation"],
+  "sandbox": {"extraRoBinds": ["/dev/fd"]}
+}
+```
+
+The wrapper refuses a non-isolated HOME. It seeds only that worker's fresh Vibe config with
+`enable_system_trust_store = false` (verified certifi/OpenSSL TLS) and telemetry disabled.
+It suppresses auxiliary Keychain probes and retains existing worker configuration on restart.
+Vibe's shell tool also needs read/list access to `/dev/fd` to spawn subprocesses; this narrow
+grant does not expose the supervisor's files or disable Seatbelt. Permission policy `allow_once`
+is explicit unattended task authorization inside the OS sandbox, not a security boundary.
 
 ## Configuration and behavior
 
@@ -72,8 +112,25 @@ side-effecting tool call is automatically replayed.
 `node --test test/acp.test.ts` exercises a local ACP fixture with no model/network calls.
 It covers startup, streamed final reports, tool evidence, cancellation, permission policies,
 protocol/auth errors, and CLI review isolation. These tests are **not** a claim that a real Vibe
-version or subscription login has passed. Before relying on Vibe, run a tiny disposable-repo
+version or subscription login has passed. `python3 test/vibe_wrappers.py` additionally tests
+secret forwarding without real credentials and guards the isolated config entrypoint.
+Before relying on Vibe, run a tiny disposable-repo
 task through the real sandbox, review the diff, independently run tests, and test cancellation.
 
 Protocol references: [ACP v1](https://agentclientprotocol.com/protocol/v1/overview),
 [Vibe ACP setup](https://github.com/mistralai/mistral-vibe/blob/main/docs/acp-setup.md).
+
+### Live qualification: Metis, 2026-12-04
+
+Vibe 3.2.1 with a user-completed browser login reported authenticated via OS Keychain.
+Worker `dfaf9796-eab7-4f20-b3d6-d720f83ea164` passed a disposable-repository smoke test
+under native Seatbelt: created a byte-exact 27-byte file, checked it with shell commands,
+committed only that file, and returned a structured report. Four tool calls, no failed tools,
+approximately 25 seconds. The supervisor reviewed the measured diff and independently checked
+the bytes and source-repository isolation. No Athena inference endpoint was used.
+
+Earlier live trials exposed Apple trust-store IPC and `/dev/fd` subprocess requirements;
+the recipe above addresses those without disabling verified TLS or OS isolation. A real-run
+null-valued tool update also exposed evidence loss; the adapter now preserves earlier input
+on null/omitted updates, with a regression fixture. Live recovery and sustained task quality
+are not yet qualified; a tiny smoke test is not a benchmark of coding capability.

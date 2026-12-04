@@ -154,10 +154,12 @@ export class AcpChild {
       } else if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') {
         if (typeof u.toolCallId !== 'string') return;
         const old = this.#tools.get(u.toolCallId) ?? {};
-        const tool = { ...old, ...u };
+        // ACP omission/null on updates means "unchanged", not "erase previous input".
+        const tool = { ...old, ...Object.fromEntries(Object.entries(u).filter(([, value]) => value != null)) };
         this.#tools.set(u.toolCallId, tool);
-        const args = tool.rawInput && typeof tool.rawInput === 'object' ? tool.rawInput : {};
-        const toolName = tool.name ?? tool.kind ?? 'acp_tool';
+        const args = tool.rawInput && typeof tool.rawInput === 'object' ? { ...tool.rawInput } : {};
+        if (typeof args.filePath === 'string' && !args.path) args.path = args.filePath;
+        const toolName = tool.name ?? (tool.kind === 'execute' ? 'bash' : tool.kind ?? 'acp_tool');
         if (!old.finished) this.#emit({ type: 'tool_execution_start', toolCallId: u.toolCallId, toolName, args });
         if (!old.finished && ['completed', 'failed'].includes(tool.status)) {
           tool.finished = true;

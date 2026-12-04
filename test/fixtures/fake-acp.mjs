@@ -27,8 +27,8 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     }
     // Edits happen only in the sandbox workspace, and are measured by the real review command.
     fs.writeFileSync('acp-result.txt', 'fixture result\n');
-    update({ sessionUpdate: 'tool_call', toolCallId: 't1', kind: 'execute', name: 'bash', status: 'in_progress', rawInput: { command: 'printf fixture' } });
-    update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', rawOutput: 'fixture' });
+    update({ sessionUpdate: 'tool_call', toolCallId: 't1', kind: 'execute', status: 'in_progress', rawInput: { command: 'printf fixture' } });
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', name: null, rawInput: null, status: 'completed', rawOutput: 'fixture' });
     finish();
   } else if (f.method === 'session/cancel') {
     send({ id: promptId, result: { stopReason: 'cancelled' } });
