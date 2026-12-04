@@ -105,7 +105,25 @@ ACP initializes with no filesystem, terminal, interactive-auth, or MCP client ca
 The agent must use its own tools inside the sandbox. Unsupported server requests receive
 JSON-RPC method-not-found. Session updates supply assistant text and tool evidence; agent
 claims remain untrusted and the supervisor must inspect the measured diff and rerun tests.
-Usage and cost are unknown (`null`), not made-up estimates.
+
+### Usage reporting
+
+ACP `usage_update` frames are captured as cumulative snapshots, never added on each event.
+For Vibe's reported `_meta` fields we record cumulative prompt (including cache), completion,
+cached-read and total tokens. Normalized `input` excludes cached reads when both counts are
+known and consistent; `inputIncludingCache` preserves the original prompt count. Missing,
+negative, non-finite or inconsistent counts remain unknown, not zero.
+
+`contextUsed` and `contextWindow` track current context occupancy, which is **not** cumulative
+token consumption. Vibe's USD `cost.amount`, when supplied, goes to `priceEstimateUsd`:
+Vibe computes this from model prices, so it is not a provider invoice. `costUsd` remains null.
+Non-USD amounts are not silently converted. No price is inferred when Vibe omits a cost.
+
+New daemons update state live. Already-running older ACP daemons need not be interrupted:
+`status` and `review` can project the latest complete snapshot from a bounded 1 MiB log tail,
+marked `source: acp:usage_update:log`. This read-only compatibility path neither rewrites
+state nor replays model/tool calls. Logs missing a recent complete update retain unknown
+measurements. Raw ACP logs continue to preserve the original frames.
 
 Idle steering submits a new prompt in the same session. **Mid-turn steering is unsupported**:
 abort first, wait for the run to settle, then steer. Cancel sends `session/cancel`; shutdown

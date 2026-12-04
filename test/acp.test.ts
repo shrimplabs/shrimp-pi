@@ -75,6 +75,23 @@ test('ACP rejects mid-turn steering and cancellation settles the active turn', a
   });
 });
 
+test('ACP usage snapshots preserve totals and never call an agent estimate a bill', async () => {
+  await peerTest('usage', async (child, events) => {
+    await child.request({ type: 'prompt', message: 'test' });
+    await settled(events);
+    const usage = (await child.request({ type: 'get_session_stats' })).data?.usage as Record<string, unknown>;
+    assert.equal(usage.input, 200);
+    assert.equal(usage.inputIncludingCache, 1000);
+    assert.equal(usage.cacheRead, 800);
+    assert.equal(usage.totalTokens, 1200);
+    assert.equal(usage.contextUsed, 400);
+    assert.equal(usage.contextWindow, 256000);
+    assert.equal(usage.priceEstimateUsd, 0.05);
+    assert.equal(usage.costUsd, null);
+    assert.equal(events.filter(e => e.type === 'usage_update').length, 2);
+  });
+});
+
 for (const policy of ['deny', 'allow_once'] as const) {
   test(`ACP permission policy ${policy} never grants allow_always`, async () => {
     await peerTest('permission', async (child, events) => {
@@ -148,6 +165,30 @@ test('ACP CLI lifecycle measures the real diff without editing the source reposi
     const status = cli(['status', id], { stateDir });
     assert.equal(status.json?.usage?.input, null);
     assert.equal((state.evidence as Record<string, unknown>[])[0]?.target, 'printf fixture');
+    assert.equal(cli(['stop', id], { stateDir }).code, 0);
+  } finally { h.cleanup(); }
+});
+
+test('ACP daemon persists usage and review reports it without treating cost as billed', async () => {
+  const h = tempDir();
+  const stateDir = path.join(h.dir, 'state');
+  try {
+    const { repo } = makeRepo(h);
+    const config = path.join(h.dir, 'acp.json');
+    fs.writeFileSync(config, JSON.stringify({ backend: 'acp', acp: { command: [NODE, PEER, 'usage'] }, sandbox: { mode: 'disabled' } }));
+    const spawned = cli(['spawn', '--repo', repo, '--task', writeTask(h), '--config', config, '--no-sandbox'], { stateDir });
+    assert.equal(spawned.code, 0, spawned.stderr);
+    const id = String(spawned.json?.workerId);
+    const state = await waitForState(stateDir, id, ['REVIEW_REQUIRED']);
+    const usage = state.usage as Record<string, unknown>;
+    assert.equal(usage.totalTokens, 1200);
+    assert.equal(usage.source, 'acp:usage_update');
+    assert.equal(usage.contextUsed, 400);
+    assert.equal(usage.costUsd, null);
+    const review = cli(['review', id], { stateDir });
+    assert.equal(review.json?.usage?.totalTokens, 1200);
+    assert.equal(review.json?.usage?.priceEstimateUsd, 0.05);
+    assert.equal(review.json?.usage?.costUsd, null);
     assert.equal(cli(['stop', id], { stateDir }).code, 0);
   } finally { h.cleanup(); }
 });

@@ -6,6 +6,11 @@ const send = (v) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...v }
 let promptId;
 const update = (u) => send({ method: 'session/update', params: { sessionId: 'test-session', update: u } });
 function finish() {
+  if (scenario === 'usage') {
+    const usage = { sessionUpdate: 'usage_update', used: 400, size: 256000, cost: { amount: 0.05, currency: 'USD' }, _meta: { promptTokens: 1000, completionTokens: 200, cachedTokens: 800, totalTokens: 1200 } };
+    update(usage);
+    update(usage); // Same cumulative snapshot MUST NOT be added twice.
+  }
   update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Finished.\n```json\n' } });
   update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: JSON.stringify({ status: 'review', workCompleted: 'ACP fixture edit', tests: [], decisions: [], outstandingProblems: [], questions: [] }) + '\n```' } });
   send({ id: promptId, result: { stopReason: 'end_turn' } });

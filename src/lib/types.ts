@@ -38,6 +38,10 @@ export type TransitionEvent = {
 };
 
 export type Usage = {
+  /** ACP context occupancy is not cumulative usage. Optional for older Pi records. */
+  contextUsed?: number | null;
+  contextWindow?: number | null;
+  inputIncludingCache?: number | null;
   input: number | null;
   output: number | null;
   cacheRead: number | null;

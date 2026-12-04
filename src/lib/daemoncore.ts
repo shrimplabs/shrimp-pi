@@ -650,6 +650,7 @@ export class WorkerDaemon {
       const reply = await child.request({ type: 'get_session_stats' }, 15_000);
       if (!reply.success) return this.#usage;
       const data = (reply.data ?? {}) as Record<string, unknown>;
+      if (this.#config.backend === 'acp' && data.usage) return data.usage as Usage;
       const tokens = (data.tokens ?? {}) as Record<string, unknown>;
       // Pi's `cost` is computed from configured prices, not billed by the provider. Only a
       // value with explicit provider provenance may be reported as a cost.
@@ -720,6 +721,12 @@ export class WorkerDaemon {
       return;
     }
     switch (type) {
+      case 'usage_update':
+        if (this.#config.backend === 'acp') {
+          this.#usage = event.usage as Usage;
+          await this.#mutate((state) => { state.usage = this.#usage; });
+        }
+        return;
       case 'agent_start':
       case 'turn_start':
       case 'message_start':

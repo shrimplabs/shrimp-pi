@@ -5,6 +5,8 @@
 import fs from 'node:fs';
 import { PiChild, type PiChildOptions, type RpcResponse } from './rpc.ts';
 import { atomicWrite, errMessage } from './util.ts';
+import { acpUsage } from './acp-usage.ts';
+import type { Usage } from './types.ts';
 
 type Obj = Record<string, any>;
 type Options = { sessionFile: string; model: string; permissionPolicy: 'deny' | 'allow_once'; runTimeoutMs: number };
@@ -23,6 +25,7 @@ export class AcpChild {
   #tools = new Map<string, Obj>();
   #configOptions: Obj[] = [];
   #catalogWaiters = new Set<() => void>();
+  #usage: Usage | null = null;
 
   constructor(opts: PiChildOptions, settings: Options) {
     this.#opts = opts;
@@ -109,7 +112,7 @@ export class AcpChild {
       await this.#ready;
       switch (command.type) {
         case 'get_state': return reply(true, { model: { id: this.#settings.model }, sessionFile: this.#settings.sessionFile });
-        case 'get_session_stats': return reply(true, {}); // Unknown, not a fabricated zero/cost estimate.
+        case 'get_session_stats': return reply(true, this.#usage ? { usage: this.#usage } : {});
         case 'abort':
           if (this.#active) this.#send({ method: 'session/cancel', params: { sessionId: this.#sessionId } });
           return reply(true);
@@ -164,6 +167,11 @@ export class AcpChild {
       if (frame.method !== 'session/update' || frame.params?.sessionId !== this.#sessionId) return;
       const u = frame.params.update;
       if (!u || typeof u !== 'object') return;
+      if (u.sessionUpdate === 'usage_update') {
+        this.#usage = acpUsage(u);
+        this.#emit({ type: 'usage_update', usage: this.#usage });
+        return;
+      }
       if (u.sessionUpdate === 'config_option_update' && Array.isArray(u.configOptions)) {
         this.#configOptions = u.configOptions;
         for (const notify of this.#catalogWaiters) notify();

@@ -12,6 +12,7 @@ import { ensureWorkerDirs, resolveStateDir, workerPaths } from './lib/paths.ts';
 import { assertSafeWorkerId, newWorkerId, workerBranch } from './lib/ids.ts';
 import { daemonForwardEnv, loadConfig, resolveConfigPath } from './lib/config.ts';
 import { workerMetrics } from './lib/metrics.ts';
+import { withAcpLogUsage } from './lib/acp-usage.ts';
 import { withLock } from './lib/lock.ts';
 import { checkSandbox, defaultBinds } from './lib/sandbox.ts';
 import { createCloneWorkspace, inspectRepo } from './lib/git.ts';
@@ -254,6 +255,7 @@ function configOrNull(paths: ReturnType<typeof workerPaths>) {
 }
 
 function statusView(state: WorkerState, daemon: { responsive: boolean; alive: boolean; detail: string }) {
+  state = withAcpLogUsage(state);
   return {
     ok: true,
     workerId: state.workerId,
