@@ -22,15 +22,23 @@ test('ACP config is opt-in and does not require Pi, a model ID, or an endpoint',
   } finally { h.cleanup(); }
 });
 
-async function peerTest(scenario: string, fn: (child: AcpChild, events: Record<string, any>[], sessionFile: string) => Promise<void>, policy: 'deny' | 'allow_once' = 'deny') {
+async function peerTest(scenario: string, fn: (child: AcpChild, events: Record<string, any>[], sessionFile: string) => Promise<void>, policy: 'deny' | 'allow_once' = 'deny', model = 'agent-default') {
   const h = tempDir();
   const events: Record<string, any>[] = [];
   const sessionFile = path.join(h.dir, 'session');
-  const child = new AcpChild({ argv: [NODE, PEER, scenario], cwd: h.dir, env: { PATH: process.env.PATH ?? '' }, onEvent: (e) => events.push(e), onExit: () => {} }, { sessionFile, model: 'agent-default', permissionPolicy: policy, runTimeoutMs: 2000 });
+  const child = new AcpChild({ argv: [NODE, PEER, scenario], cwd: h.dir, env: { PATH: process.env.PATH ?? '' }, onEvent: (e) => events.push(e), onExit: () => {} }, { sessionFile, model, permissionPolicy: policy, runTimeoutMs: 2000 });
   child.start();
   try { await fn(child, events, sessionFile); }
   finally { await child.shutdown({ termGraceMs: 200, killGraceMs: 200 }); h.cleanup(); }
 }
+
+test('ACP waits for delayed account catalog and selects using config options', async () => {
+  await peerTest('catalog', async (child) => {
+    const reply = await child.request({ type: 'get_state' });
+    assert.equal(reply.success, true, reply.error);
+    assert.equal((reply.data?.model as Record<string, unknown>).id, 'test-catalog-model');
+  }, 'deny', 'test-catalog-model');
+});
 
 async function settled(events: Record<string, any>[]) {
   const until = Date.now() + 3000;

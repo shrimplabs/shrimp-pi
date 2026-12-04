@@ -21,6 +21,8 @@ export class AcpChild {
   #active = false;
   #text = '';
   #tools = new Map<string, Obj>();
+  #configOptions: Obj[] = [];
+  #catalogWaiters = new Set<() => void>();
 
   constructor(opts: PiChildOptions, settings: Options) {
     this.#opts = opts;
@@ -76,12 +78,27 @@ export class AcpChild {
       this.#sessionId = session.sessionId;
       atomicWrite(file, JSON.stringify({ sessionId: this.#sessionId, cwd: this.#opts.cwd }) + '\n');
     }
+    this.#configOptions = session.configOptions ?? [];
     if (this.#settings.model !== 'agent-default') {
       const models = session.models?.availableModels;
-      if (!Array.isArray(models) || !models.some((m: Obj) => m.modelId === this.#settings.model)) {
+      const legacyModel = Array.isArray(models) && models.some((m: Obj) => m.modelId === this.#settings.model);
+      const offered = () => this.#configOptions.find((o: Obj) => o.id === 'model')?.options?.some((m: Obj) => m.value === this.#settings.model);
+      if (!legacyModel && !offered()) {
+        // Vibe may return built-ins first, then publish its account catalog asynchronously.
+        await new Promise<void>((resolve) => {
+          const done = () => { clearTimeout(timer); this.#catalogWaiters.delete(changed); resolve(); };
+          const changed = () => { if (offered()) done(); };
+          const timer = setTimeout(done, 10_000);
+          this.#catalogWaiters.add(changed);
+        });
+      }
+      if (offered()) {
+        await this.#call('session/set_config_option', { sessionId: this.#sessionId, configId: 'model', value: this.#settings.model });
+      } else if (legacyModel) {
+        await this.#call('session/set_model', { sessionId: this.#sessionId, modelId: this.#settings.model });
+      } else {
         throw new Error(`ACP agent did not advertise requested model ${this.#settings.model}; use agent-default or an advertised model ID`);
       }
-      await this.#call('session/set_model', { sessionId: this.#sessionId, modelId: this.#settings.model });
     }
   }
 
@@ -144,9 +161,15 @@ export class AcpChild {
         }
         return;
       }
-      if (frame.method !== 'session/update' || frame.params?.sessionId !== this.#sessionId || !this.#active) return;
+      if (frame.method !== 'session/update' || frame.params?.sessionId !== this.#sessionId) return;
       const u = frame.params.update;
       if (!u || typeof u !== 'object') return;
+      if (u.sessionUpdate === 'config_option_update' && Array.isArray(u.configOptions)) {
+        this.#configOptions = u.configOptions;
+        for (const notify of this.#catalogWaiters) notify();
+        return;
+      }
+      if (!this.#active) return;
       if (u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') {
         // Bound accumulated output independently of framing limits.
         this.#text = (this.#text + String(u.content.text ?? '')).slice(-2_000_000);

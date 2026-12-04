@@ -17,7 +17,13 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     send({ id: f.id, result: { protocolVersion: scenario === 'v2' ? 2 : 1, agentCapabilities: { loadSession: scenario !== 'no-load' } } });
   } else if (f.method === 'session/new' || f.method === 'session/load') {
     if (scenario === 'auth') send({ id: f.id, error: { code: -32000, message: 'Authentication required' } });
-    else send({ id: f.id, result: { sessionId: 'test-session' } });
+    else {
+      send({ id: f.id, result: { sessionId: 'test-session' } });
+      if (scenario === 'catalog') setTimeout(() => update({ sessionUpdate: 'config_option_update', configOptions: [{ id: 'model', options: [{ value: 'test-catalog-model', name: 'Test' }] }] }), 30);
+    }
+  } else if (f.method === 'session/set_config_option') {
+    if (f.params.configId !== 'model' || f.params.value !== 'test-catalog-model') throw new Error('wrong model selection');
+    send({ id: f.id, result: {} });
   } else if (f.method === 'session/prompt') {
     promptId = f.id;
     if (scenario === 'hang') continue;

@@ -85,7 +85,8 @@ is explicit unattended task authorization inside the OS sandbox, not a security 
   remains available, so use it only for trusted tasks. There is no interactive approval UI yet.
 - `model`: optional. Omitted means `agent-default` (agent selects its configured default).
   An explicit ID must appear in the agent's session model catalogue; selection failure is fatal,
-  not a silent fallback. Newer config-option-only model selection is not supported yet.
+  not a silent fallback. Both legacy model selection and config-option model selection are
+  supported. Explicit selection waits up to 10 seconds for asynchronous account-catalog updates.
 - `provider`: a display/provenance label (defaults to `acp`); not an HTTP endpoint selection.
 - `baseUrl` and `api` do not configure the ACP agent. No generated Pi models.json is used.
   Pi-only `modelOptions` and `piCommand` are rejected. Configure the actual agent separately.
