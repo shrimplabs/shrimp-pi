@@ -3,7 +3,7 @@
 Run persistent [Pi](https://github.com/earendil-works/pi) coding workers for **any** supervisor:
 Codex, Claude, Vibe, a CI job, or a human at a shell. The bridge is a small TypeScript CLI plus
 one detached daemon per worker. There is no supervisor SDK, no build step, and no dependency
-on npm packages. Git, Pi, and Bubblewrap are required system tools.
+on npm packages. Git, an agent (Pi by default), and an OS sandbox are required system tools.
 
 ```
 supervisor (Codex / Claude / Vibe / you)
@@ -16,6 +16,10 @@ shrimp-pi CLI ──Unix socket──▶ worker daemon ──JSONL RPC──▶ 
         reports live here      session.jsonl              on shrimp-pi/<uuid>
 ```
 
+An optional experimental **ACP v1 backend** can run agents such as Mistral Vibe instead of Pi.
+Pi remains the default; see [ACP setup and limitations](docs/acp.md), especially the isolated
+authentication boundary and the distinction between API billing and subscription login.
+
 ## Requirements
 
 - Node **>= 22.18** (built-in TypeScript type stripping; nothing is compiled). `node` does not
@@ -24,7 +28,7 @@ shrimp-pi CLI ──Unix socket──▶ worker daemon ──JSONL RPC──▶ 
   `/usr/bin/sandbox-exec` (Seatbelt). The default backend follows the host platform.
   Without a working native backend the bridge **refuses to start a worker** unless you pass
   `--no-sandbox` for a trusted caller, or configure an external sandbox launcher.
-- Pi **1.6.1** (1.5.x also works), tested here. Other versions need the same RPC commands, flags, and
+- For the default Pi backend: Pi **1.6.1** (1.5.x also works), tested here. Other versions need the same RPC commands, flags, and
   `agent_settled` event; RPC mode alone is not sufficient compatibility.
 - A git repository with at least one commit.
 

@@ -12,7 +12,7 @@ export const REPORT_INSTRUCTIONS = `
 BRIDGE PROTOCOL (read carefully)
 
 You are a shrimp-pi worker running inside a disposable copy of the repository, in the current
-working directory. A supervisor process drives you over the Pi RPC protocol and cannot see
+working directory. A supervisor process drives your agent and cannot see
 your terminal; it only reads your final answer plus the git diff it computes itself.
 
 1. Do the work with the normal tools. Stay inside the current working directory. Do not push,

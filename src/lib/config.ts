@@ -181,9 +181,26 @@ export function loadConfig(file: string): LoadedConfig {
   }
   if (!isObj(raw)) throw new ConfigError(`${sourcePath}: config must be a JSON object`);
   const warnings: string[] = [];
+  const backend = raw.backend ?? 'pi';
+  if (backend !== 'pi' && backend !== 'acp') throw new ConfigError(`${sourcePath}: backend must be pi or acp`);
+  const acpRaw = isObj(raw.acp) ? raw.acp : {};
+  const acpCommand = backend === 'acp' ? reqStringArray(acpRaw.command, 'acp.command', sourcePath) : null;
+  const permissionPolicy = acpRaw.permissionPolicy ?? 'deny';
+  if (backend === 'acp' && permissionPolicy !== 'deny' && permissionPolicy !== 'allow_once') {
+    throw new ConfigError(`${sourcePath}: acp.permissionPolicy must be deny or allow_once`);
+  }
   let detectedPi: DetectedPi | null = null;
   let piCommand: string[];
-  if ((raw.piCommand ?? raw.pi_command) === undefined) {
+  if (backend === 'acp') {
+    piCommand = [];
+    if (raw.piCommand !== undefined || raw.pi_command !== undefined ||
+        (raw.extraPiArgs ?? raw.extra_pi_args)?.length ||
+        raw.thinkingLevel || raw.thinking_level || raw.noContextFiles ||
+        raw.modelOptions !== undefined || raw.model_options !== undefined) {
+      throw new ConfigError(`${sourcePath}: Pi-only options are not supported by the ACP backend`);
+    }
+    warnings.push('ACP backend: agent authentication is isolated; no personal Vibe config or credentials are inherited. Usage is unknown unless reported. Mid-run steering is not supported.');
+  } else if ((raw.piCommand ?? raw.pi_command) === undefined) {
     detectedPi = detectPi();
     if (!detectedPi) {
       throw new ConfigError(`${sourcePath}: no piCommand set and no Pi installation found (looked for "pi" on PATH and ${PI_PACKAGE} next to ${process.execPath}); install it with "npm install -g ${PI_PACKAGE}@1.6.1" or set piCommand`);
@@ -195,9 +212,9 @@ export function loadConfig(file: string): LoadedConfig {
   } else {
     piCommand = reqStringArray(raw.piCommand ?? raw.pi_command, 'piCommand', sourcePath);
   }
-  const model = optString(raw.model, 'model', sourcePath);
+  const model = optString(raw.model, 'model', sourcePath) ?? (backend === 'acp' ? 'agent-default' : undefined);
   if (!model) throw new ConfigError(`${sourcePath}: model is required (model id sent to the endpoint)`);
-  const provider = optString(raw.provider, 'provider', sourcePath) ?? DEFAULTS.provider;
+  const provider = optString(raw.provider, 'provider', sourcePath) ?? (backend === 'acp' ? 'acp' : DEFAULTS.provider);
   const api = optString(raw.api, 'api', sourcePath) ?? DEFAULTS.api;
   const baseUrl = optString(raw.baseUrl ?? raw.base_url, 'baseUrl', sourcePath);
   const apiKeyEnv = optString(raw.apiKeyEnv ?? raw.api_key_env, 'apiKeyEnv', sourcePath) ?? null;
@@ -231,13 +248,15 @@ export function loadConfig(file: string): LoadedConfig {
   }
 
   const runtimePaths = optStringArray(raw.runtimePaths ?? raw.runtime_paths, 'runtimePaths', sourcePath).map((p) => realPathOrSelf(p));
-  for (const entry of piCommand) {
+  for (const entry of acpCommand ?? piCommand) {
     if (entry.includes('/')) runtimePaths.push(realPathOrSelf(path.dirname(entry)));
   }
   runtimePaths.push(nodeDir());
   if (detectedPi) runtimePaths.push(detectedPi.packageRoot);
 
   const config: BridgeConfig = {
+    backend,
+    ...(acpCommand ? { acp: { command: acpCommand, permissionPolicy: permissionPolicy as 'deny' | 'allow_once' } } : {}),
     piCommand,
     provider,
     model,
@@ -315,6 +334,7 @@ export function buildPiArgv(
   config: BridgeConfig,
   opts: { sessionFile: string; cwd: string },
 ): string[] {
+  if (config.backend === 'acp') return [...config.acp!.command];
   const argv = [
     ...config.piCommand,
     '--mode',

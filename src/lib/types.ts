@@ -202,6 +202,9 @@ export type ReviewSummary = {
 };
 
 export type BridgeConfig = {
+  /** Omitted in older snapshots: Pi RPC remains the default. */
+  backend?: 'pi' | 'acp';
+  acp?: { command: string[]; permissionPolicy: 'deny' | 'allow_once' };
   piCommand: string[];
   provider: string;
   model: string;

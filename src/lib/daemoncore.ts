@@ -24,6 +24,7 @@ import { ensureWorkerDirs, workerPaths, type WorkerPaths } from './paths.ts';
 import { buildChildEnv, buildModelsJson, buildPiArgv, loadConfig } from './config.ts';
 import { checkSandbox, defaultBinds, wrapCommand, type SandboxStatus } from './sandbox.ts';
 import { PiChild, type ChildExit } from './rpc.ts';
+import { AcpChild } from './acp.ts';
 import {
   clearAttention,
   emptyUsage,
@@ -66,7 +67,7 @@ export class WorkerDaemon {
   #paths: WorkerPaths;
   #config: BridgeConfig;
   #state: WorkerState;
-  #child: PiChild | null = null;
+  #child: PiChild | AcpChild | null = null;
   #server: net.Server | null = null;
   #waiters = new Set<Waiter>();
   #stopping = false;
@@ -247,7 +248,7 @@ export class WorkerDaemon {
   }
 
   async #launch(): Promise<void> {
-    atomicWrite(this.#paths.modelsFile, buildModelsJson(this.#config));
+    if (this.#config.backend !== 'acp') atomicWrite(this.#paths.modelsFile, buildModelsJson(this.#config));
     const inner = buildPiArgv(this.#config, { sessionFile: this.#state.sessionFile, cwd: this.#paths.workspace });
     const env = buildChildEnv(this.#config, { homeDir: this.#paths.homeDir, agentDir: this.#paths.agentDir, tmpDir: this.#paths.tmpDir });
     const binds = defaultBinds(this.#paths);
@@ -265,15 +266,18 @@ export class WorkerDaemon {
     this.#lastAssistantText = null;
     this.#lastAssistantStop = null;
     this.#lastAssistantError = null;
-    const child = new PiChild({
-      label: 'pi',
+    const childOptions = {
+      label: this.#config.backend === 'acp' ? 'acp' : 'pi',
       argv: wrapped.argv,
       cwd: wrapped.cwd,
       env: wrapped.env,
       logs: { stdin: this.#paths.rpcInLog, stdout: this.#paths.rpcOutLog, stderr: this.#paths.stderrLog },
-      onEvent: (event) => this.#enqueueEvent(event),
-      onExit: (info) => this.#enqueueEvent({ type: CHILD_EXIT, ...info }),
-    });
+      onEvent: (event: Record<string, unknown>) => this.#enqueueEvent(event),
+      onExit: (info: ChildExit) => this.#enqueueEvent({ type: CHILD_EXIT, ...info }),
+    };
+    const child = this.#config.backend === 'acp'
+      ? new AcpChild(childOptions, { sessionFile: this.#state.sessionFile, model: this.#config.model, permissionPolicy: this.#config.acp!.permissionPolicy, runTimeoutMs: this.#config.limits.runTimeoutSeconds * 1000 })
+      : new PiChild(childOptions);
     child.start();
     this.#child = child;
     this.log('pi child launched', { pid: child.pid, mode: wrapped.mode });
@@ -667,7 +671,7 @@ export class WorkerDaemon {
               : null,
         costUsd: provenance === 'provider' ? providerCost : null,
         priceEstimateUsd: priceEstimate,
-        source: 'pi:get_session_stats',
+        source: this.#config.backend === 'acp' ? 'acp:unknown' : 'pi:get_session_stats',
         collectedAt: nowIso(),
       };
     } catch (err: unknown) {
