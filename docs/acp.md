@@ -76,6 +76,14 @@ Vibe's shell tool also needs read/list access to `/dev/fd` to spawn subprocesses
 grant does not expose the supervisor's files or disable Seatbelt. Permission policy `allow_once`
 is explicit unattended task authorization inside the OS sandbox, not a security boundary.
 
+For a model verified in the user's live account catalog but absent from a fresh worker's
+cold catalog, append its ID to the sandbox entrypoint argv (after the `vibe-acp` executable).
+The wrapper explicitly registers it with provider `mistral`, selects high reasoning, and makes
+it the isolated worker default. Also set the bridge's top-level `model` to the exact same ID.
+This does not grant entitlement or fall back to another model: selection/provider errors fail.
+An existing worker config lacking the requested registration is rejected rather than overwritten.
+Verified on Metis: `deepseek-v4-1-flash-1017` selected via ACP with thinking `high`.
+
 ## Configuration and behavior
 
 - `acp.command`: required nonempty argv array. Prefer an absolute executable path.

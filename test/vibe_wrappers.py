@@ -62,6 +62,27 @@ class VibeWrapperTests(unittest.TestCase):
                     runpy.run_path(str(ROOT / "scripts/vibe-acp-sandbox.py"), run_name="__main__")
                 self.assertEqual(config.read_text(), "# retained\n")
 
+    def test_explicit_model_is_registered_and_recovery_refuses_a_different_model(self):
+        import tomllib
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            agent = Path(directory) / "agent"
+            home.mkdir()
+            agent.mkdir()
+            with patch.dict(os.environ, {"HOME": str(home), "PI_CODING_AGENT_DIR": str(agent)}), \
+                 patch.object(sys, "argv", ["wrapper", "/bin/false", "deepseek-v4-1-flash-1017"]), \
+                 patch("os.execv", side_effect=SystemExit(0)):
+                with self.assertRaises(SystemExit):
+                    runpy.run_path(str(ROOT / "scripts/vibe-acp-sandbox.py"), run_name="__main__")
+                saved = tomllib.loads((home / ".vibe/config.toml").read_text())
+                self.assertEqual(saved["active_model"], "deepseek-v4-1-flash-1017")
+                self.assertEqual(saved["models"][0]["thinking"], "high")
+                with self.assertRaises(SystemExit):
+                    runpy.run_path(str(ROOT / "scripts/vibe-acp-sandbox.py"), run_name="__main__")
+                with patch.object(sys, "argv", ["wrapper", "/bin/false", "different-model"]):
+                    with self.assertRaisesRegex(SystemExit, "refusing to silently change"):
+                        runpy.run_path(str(ROOT / "scripts/vibe-acp-sandbox.py"), run_name="__main__")
+
 
 if __name__ == "__main__":
     unittest.main()
