@@ -82,7 +82,9 @@ The wrapper explicitly registers it with provider `mistral`, selects high reason
 it the isolated worker default. Also set the bridge's top-level `model` to the exact same ID.
 This does not grant entitlement or fall back to another model: selection/provider errors fail.
 An existing worker config lacking the requested registration is rejected rather than overwritten.
-Verified on Metis: `deepseek-v4-1-flash-1017` selected via ACP with thinking `high`.
+Verified with Vibe 3.2.1: `deepseek-v4-1-flash-1017` selected via ACP with thinking `high`.
+Model availability depends on the account and can change; this ID is an observed example,
+not a promise that every subscription offers it.
 
 ## Configuration and behavior
 
@@ -125,6 +127,21 @@ marked `source: acp:usage_update:log`. This read-only compatibility path neither
 state nor replays model/tool calls. Logs missing a recent complete update retain unknown
 measurements. Raw ACP logs continue to preserve the original frames.
 
+### Private runtime artifacts
+
+Worker logs, sessions, tasks, measured diffs, reports, and configuration snapshots can contain
+private source code, prompts, tool output, account model catalogs, and local paths. They are
+local operational records, **not sanitized publication artifacts**. Never upload a worker's
+state directory or raw logs with a bug report. Share a minimal synthetic reproduction and
+inspect excerpts manually. Keeping credentials out of argv/config cannot prevent an agent
+or tool from printing sensitive task data into a log.
+
+Keep personal launcher profiles and credentials outside the repository. The checked-in example
+uses placeholders and denies permission requests by default. Run the host login wrapper only
+on the trusted supervisor, never as a worker tool. The credential remains a process environment
+secret: this is not a credential broker and does not protect against other processes running
+as the same OS user.
+
 Idle steering submits a new prompt in the same session. **Mid-turn steering is unsupported**:
 abort first, wait for the run to settle, then steer. Cancel sends `session/cancel`; shutdown
 retains existing stdin/TERM/KILL escalation for the whole process group.
@@ -147,17 +164,34 @@ task through the real sandbox, review the diff, independently run tests, and tes
 Protocol references: [ACP v1](https://agentclientprotocol.com/protocol/v1/overview),
 [Vibe ACP setup](https://github.com/mistralai/mistral-vibe/blob/main/docs/acp-setup.md).
 
-### Live qualification: Metis, 2026-12-04
+### Live qualification: macOS, 2026-12-04
 
 Vibe 3.2.1 with a user-completed browser login reported authenticated via OS Keychain.
-Worker `dfaf9796-eab7-4f20-b3d6-d720f83ea164` passed a disposable-repository smoke test
+A worker passed a disposable-repository smoke test
 under native Seatbelt: created a byte-exact 27-byte file, checked it with shell commands,
 committed only that file, and returned a structured report. Four tool calls, no failed tools,
 approximately 25 seconds. The supervisor reviewed the measured diff and independently checked
-the bytes and source-repository isolation. No Athena inference endpoint was used.
+the bytes and source-repository isolation. No local inference endpoint was used.
 
 Earlier live trials exposed Apple trust-store IPC and `/dev/fd` subprocess requirements;
 the recipe above addresses those without disabling verified TLS or OS isolation. A real-run
 null-valued tool update also exposed evidence loss; the adapter now preserves earlier input
 on null/omitted updates, with a regression fixture. Live recovery and sustained task quality
 are not yet qualified; a tiny smoke test is not a benchmark of coding capability.
+
+## Contributor verification
+
+From the repository root:
+
+```sh
+npm test
+python3 test/vibe_wrappers.py
+git diff --check
+# Optional: scan reachable Git history without printing secrets.
+gitleaks git --redact .
+```
+
+Tests use synthetic credentials and a local protocol fixture; no Vibe login or model credits
+are required. Run a real-agent smoke test separately when changing Vibe versions. The optional
+wrappers use version-specific Vibe credential-reader imports, so upgrades may require changes.
+Preserve Pi RPC as the default and test both backends before publishing.
