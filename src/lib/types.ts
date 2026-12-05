@@ -38,6 +38,10 @@ export type TransitionEvent = {
 };
 
 export type Usage = {
+  /** ACP context occupancy is not cumulative usage. Optional for older Pi records. */
+  contextUsed?: number | null;
+  contextWindow?: number | null;
+  inputIncludingCache?: number | null;
   input: number | null;
   output: number | null;
   cacheRead: number | null;
@@ -202,6 +206,9 @@ export type ReviewSummary = {
 };
 
 export type BridgeConfig = {
+  /** Omitted in older snapshots: Pi RPC remains the default. */
+  backend?: 'pi' | 'acp';
+  acp?: { command: string[]; permissionPolicy: 'deny' | 'allow_once' };
   piCommand: string[];
   provider: string;
   model: string;

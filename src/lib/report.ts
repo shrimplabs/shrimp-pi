@@ -7,6 +7,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { workerMetrics } from './metrics.ts';
+import { withAcpLogUsage } from './acp-usage.ts';
 import type { BridgeConfig, ReviewSummary, WorkerState } from './types.ts';
 import type { WorkerPaths } from './paths.ts';
 import { computeDiff, headCommit, listCommits } from './git.ts';
@@ -20,7 +21,8 @@ export async function buildReview(opts: {
   config: BridgeConfig | null;
   allowRunning?: boolean;
 }): Promise<ReviewSummary> {
-  const { paths, state, config } = opts;
+  const { paths, config } = opts;
+  const state = withAcpLogUsage(opts.state);
   const taskText = fs.readFileSync(paths.taskFile, 'utf8');
   const warnings: string[] = [...state.warnings];
   const reportId = `r-${newId()}`;

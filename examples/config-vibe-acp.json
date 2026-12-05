@@ -1,0 +1,12 @@
+{
+  "backend": "acp",
+  "provider": "mistral-vibe",
+  "acp": {
+    "command": ["/ABSOLUTE/PATH/TO/vibe-acp"],
+    "permissionPolicy": "deny"
+  },
+  "runtimePaths": ["/ABSOLUTE/PATH/TO/VIBE/PYTHON/ENVIRONMENT"],
+  "limits": {
+    "runTimeoutSeconds": 1800
+  }
+}
