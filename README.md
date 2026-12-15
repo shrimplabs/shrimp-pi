@@ -167,10 +167,56 @@ supervisor's call.
 | `list` | Summarise every worker in the state directory (JSON, including tool counts, last activity and flags). |
 | `ps [--all] [--json]` | For the person watching: one table row per worker with state, run time, tool calls, failures, last activity and a flag column. |
 | `watch [<id>] [--once]` | For the person watching: a live feed of every worker's tool calls (with repeats marked), replies, state changes and loop warnings. Read-only. |
+| `cleanup --repo <path> [--dry-run \| --apply] [--state-dir DIR]` | Preview (default) or delete only the `workspace/` of finished workers whose work is already merged into that repository. Never touches reports, logs, state or sessions. |
 
 Aliases exist for callers that prefer them (`spawn_worker`, `worker_status`, `steer_worker`,
 `wait_for_worker`, `review_worker`, `stop_worker`, `recover_worker`, `accept_worker`).
 `shrimp-pi help` documents every option.
+
+## Cleanup: discarding finished workspaces
+
+Everything a worker produced stays on disk: the clone, the review reports, the logs, `state.json`
+and the Pi session file. Only the clone is disposable, and only once its commits are in your
+branch. `cleanup` removes exactly that, for one repository.
+
+```sh
+shrimp-pi cleanup --repo /path/to/repo            # preview; the default, deletes nothing
+shrimp-pi cleanup --repo /path/to/repo --apply    # delete the eligible workspaces
+```
+
+`--state-dir` reads workers from a state directory other than `$SHRIMP_PI_HOME/workers`. Each run
+prints one JSON document:
+
+```json
+{"ok": true, "dryRun": true, "workers": [
+  {"workerId": "6f0c…", "action": "would_remove", "reason": "completed, accepted 30h ago, HEAD reachable from origin/main"},
+  {"workerId": "7c01…", "action": "skip", "reason": "unmerged commits on shrimp-pi/7c01…"}
+]}
+```
+
+`action` is `skip`, `would_remove`, or `removed`. Preview is the default because the deletion is
+irreversible and the test is about your Git state, not about what the worker reported: run it,
+read the reasons, then re-run with `--apply`.
+
+A workspace is removed only when **all** of these hold:
+
+- the worker is `COMPLETED` and a supervisor `accept` is at least 24 hours old (fixed; there is no
+  age override);
+- its daemon and its agent child process are dead;
+- `git status --porcelain --ignored` in the clone is empty — modified, untracked and ignored files
+  all block removal;
+- every commit in the clone is reachable from the source repository's current upstream tracking
+  ref, checked locally in the source repo and already pushed.
+
+Everything else is kept, with a reason in the JSON: unmerged or unpushed commits, a dirty clone,
+a path that is not a bridge worker directory, a worker that is active, failed, or in a state the
+bridge cannot determine. Reports, logs, `state.json`, sessions, and the clones of other
+repositories are never removed. `cleanup` does not fetch, merge, or push; run `git fetch` first if
+your remote moved.
+
+`SHRIMP_PI_AUTO_CLEANUP=1` applies the same checks to that source repository after each `spawn`,
+so long-lived setups shrink without a manual step. It is off by default and still waits for the
+24-hour rule and a visible merge, so it rarely removes anything on the first spawn.
 
 ## Configuration
 
@@ -217,8 +263,10 @@ Known limitations, stated plainly:
 - Host-side `git clone`/`checkout` of the repository you pass to `spawn` runs that repository's
   smudge filters like any local checkout would (hooks, external diff, textconv, fsmonitor, and
   user/system config are disabled for every bridge git invocation).
-- The bridge never merges, pushes, deletes, or cleans up. Branches, workspaces, logs and session
-  files stay on disk until you remove them.
+- The bridge never merges or pushes, and deletes nothing unless you ask: `cleanup --apply`
+  removes only the `workspace/` of workers proven finished and merged (see
+  [Cleanup](#cleanup-discarding-finished-workspaces)). Branches, reports, logs, `state.json` and
+  session files stay on disk.
 
 Independent Git review runs in a separate **read-only sandbox with networking disabled**.
 This also contains executable Git content filters configured by a worker. The original repository
