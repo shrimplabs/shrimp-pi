@@ -180,7 +180,7 @@ export async function headCommit(workspace: string): Promise<string | null> {
  * Private workspace: `git clone --no-hardlinks` gives the worker its own object store with no
  * link back to the source repository (a git worktree is deliberately not offered: its `.git`
  * file links into the source repository's admin directory). The clone gets a dedicated branch
- * at the original base commit; the bridge never merges or deletes it.
+ * at the original base commit; only opted-in cleanup may remove it.
  */
 export async function createCloneWorkspace(opts: {
   repo: string;

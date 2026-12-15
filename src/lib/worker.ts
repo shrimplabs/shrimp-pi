@@ -395,7 +395,7 @@ export async function applyAccept(
       reason: 'supervisor_accepted',
       force: opts.force && current.state !== 'REVIEW_REQUIRED',
     });
-    return { accepted: true, message: 'acceptance recorded; the bridge never merges or deletes anything' };
+    return { accepted: true, message: 'acceptance recorded; accept does not merge or remove the workspace' };
   });
   return { state, ...result };
 }

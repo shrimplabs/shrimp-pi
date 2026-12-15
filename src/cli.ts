@@ -13,6 +13,7 @@ import { assertSafeWorkerId, newWorkerId, workerBranch } from './lib/ids.ts';
 import { daemonForwardEnv, loadConfig, resolveConfigPath } from './lib/config.ts';
 import { workerMetrics } from './lib/metrics.ts';
 import { withAcpLogUsage } from './lib/acp-usage.ts';
+import { cleanup } from './lib/cleanup.ts';
 import { withLock } from './lib/lock.ts';
 import { checkSandbox, defaultBinds } from './lib/sandbox.ts';
 import { createCloneWorkspace, inspectRepo } from './lib/git.ts';
@@ -64,7 +65,7 @@ const HELP = `shrimp-pi - run persistent Pi coding workers for any supervisor
 The bridge starts one detached daemon per worker. Each daemon owns one Pi RPC child, an
 isolated git clone of your repository, and an atomically updated state.json. Supervisors talk
 to the CLI only; the CLI talks to the daemon over a private Unix socket. Nothing is ever
-merged, committed to your repository, or deleted by the bridge.
+merged or committed to your repository. Only opted-in cleanup removes worker clones.
 
 USAGE
   shrimp-pi <command> [options]            (also: spawn_worker, worker_status, steer_worker,
@@ -119,6 +120,12 @@ COMMANDS
   accept <worker-id> [--note <text>] [--force]
       Record supervisor acceptance (state COMPLETED). Never merges, never deletes: you review
       and merge the branch yourself. --force accepts a state other than REVIEW_REQUIRED.
+
+  cleanup --repo <path> [--dry-run | --apply]
+      Preview removal of reviewed clones accepted at least 24 hours ago. --apply removes only
+      clean, inactive workspace directories whose HEAD is on the source branch and its local
+      remote-tracking upstream. Reports, state, logs and sessions remain. Set
+      SHRIMP_PI_AUTO_CLEANUP=1 to apply this policy for the same repository on spawn.
 
   stop <worker-id>
       Abort the run, close Pi's stdin, then escalate TERM/KILL to the whole process group.
@@ -340,6 +347,22 @@ function nextActions(state: WorkerState): string[] {
 
 // ------------------------------------------------------------------ commands
 
+async function cmdCleanup(positionals: string[], flags: Flags): Promise<void> {
+  if (positionals.length || typeof flags.repo !== 'string' || !flags.repo.trim() ||
+      Object.keys(flags).some(k => !['repo', 'apply', 'dry-run', 'state-dir'].includes(k)) ||
+      (flags.apply !== undefined && flags.apply !== true) ||
+      (flags['dry-run'] !== undefined && flags['dry-run'] !== true) ||
+      (flags.apply && flags['dry-run']) || flags['state-dir'] === '') {
+    fail('usage: cleanup --repo <path> [--dry-run | --apply]', 'usage');
+  }
+  const { repoRoot } = await inspectRepo(flags.repo);
+  const apply = flags.apply === true;
+  const workers = await cleanup(stateDir(flags), repoRoot, apply);
+  const ok = !workers.some(row => row.action === 'error');
+  emit({ ok, dryRun: !apply, workers });
+  if (!ok) process.exitCode = 1;
+}
+
 async function cmdSpawn(flags: Flags): Promise<void> {
   const repoArg = flagString(flags, 'repo');
   const taskArg = flagString(flags, 'task');
@@ -427,6 +450,17 @@ async function cmdSpawn(flags: Flags): Promise<void> {
     fail(errMessage(err), 'workspace_failed');
   }
 
+  if (process.env.SHRIMP_PI_AUTO_CLEANUP === '1') {
+    try {
+      const results = await cleanup(dir, repoInfo.repoRoot, true);
+      for (const row of results) {
+        if (row.action === 'error') warnings.push('workspace removal failed for ' + row.workerId);
+        if (row.action === 'removed') warnings.push('cleaned up integrated workspace ' + row.workerId);
+      }
+    } catch (err) {
+      warnings.push('automatic cleanup skipped: ' + errMessage(err));
+    }
+  }
   if (repoInfo.dirty) {
     warnings.push(
       `source repository ${repoInfo.repoRoot} has uncommitted changes; the worker started from commit ${repoInfo.head.slice(0, 12)} so those changes are NOT in the worker copy`,
@@ -841,7 +875,7 @@ async function cmdAccept(positionals: string[], flags: Flags): Promise<void> {
     revision: result.revision,
     message: result.message,
     reportId: latest?.id ?? null,
-    note: 'acceptance recorded in state.json; the bridge never merges or deletes anything, so merge the branch yourself when you are ready',
+    note: 'acceptance recorded in state.json; merge the branch yourself when you are ready',
   });
 }
 
@@ -1001,6 +1035,9 @@ async function main(): Promise<void> {
     fail('--state-dir requires a path', 'usage');
   }
   switch (command) {
+    case 'cleanup':
+      await cmdCleanup(positionals, flags);
+      return;
     case 'spawn':
       await cmdSpawn(flags);
       return;

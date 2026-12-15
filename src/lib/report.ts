@@ -153,7 +153,7 @@ function renderReviewMarkdown(
   lines.push('## Change (measured by the bridge with its own git inspection)');
   lines.push('');
   lines.push(`- source repo: \`${state.repo}\``);
-  lines.push(`- workspace: \`${state.workspaceDir}\` (${state.workspaceMode}; never merged, never deleted by the bridge)`);
+  lines.push(`- workspace: \`${state.workspaceDir}\` (${state.workspaceMode}; eligible for removal only through opted-in cleanup)`);
   lines.push(`- branch: \`${state.branch}\` from base \`${state.baseCommit}\``);
   lines.push(`- head: \`${summary.headCommit ?? 'none'}\``);
   lines.push(`- diff: \`${summary.diffPath}\` (${summary.diffBytes} bytes, sha256 ${summary.diffSha256.slice(0, 16)}…)`);
@@ -232,7 +232,7 @@ function renderReviewMarkdown(
   lines.push('');
   lines.push('## Supervisor actions');
   lines.push('');
-  lines.push(`- accept: \`shrimp-pi accept ${state.workerId} --note "why"\` (records acceptance; the bridge never merges or deletes)`);
+  lines.push(`- accept: \`shrimp-pi accept ${state.workerId} --note "why"\` (records acceptance; accept never merges or deletes)`);
   lines.push(`- steer:  \`shrimp-pi steer ${state.workerId} --message "instruction"\``);
   lines.push(`- stop:   \`shrimp-pi stop ${state.workerId}\``);
   lines.push('');

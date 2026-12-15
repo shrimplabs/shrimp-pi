@@ -8,7 +8,7 @@ description: Delegate a self-contained coding task to a persistent Pi worker run
 `shrimp-pi` runs a Pi coding agent on a **private clone** of a repository, inside a sandbox, as a
 detached worker that persists between commands. You are the supervisor: you write the task, wait,
 judge the result from evidence, correct it, and decide what gets merged. The worker never touches
-the source repository, and the bridge never merges, pushes, or deletes anything.
+the source repository. The bridge never merges or pushes. See [Cleanup](#cleanup) for optional clone removal.
 
 Every command prints one JSON document on stdout (errors: JSON on stderr, exit 1). Most responses
 include `next`: the commands that make sense from the current state. `shrimp-pi help` is the full
@@ -107,6 +107,24 @@ git -C /abs/path/to/repo merge --no-ff shrimp-pi/<id>     # or review/cherry-pic
 - `list` — every worker in the state directory.
 - `ps` and `watch` are for the person beside you, not for you: suggest `shrimp-pi watch` in a
   second terminal when the user wants to see what workers are doing.
+- `cleanup --repo <path> [--dry-run | --apply]` — discards `workspace/` directories of finished
+  workers of one repository. Preview is the default and deletes nothing.
+
+## Cleanup
+
+```sh
+shrimp-pi cleanup --repo /abs/path/to/repo            # preview, the default
+shrimp-pi cleanup --repo /abs/path/to/repo --apply    # delete the eligible workspaces
+```
+
+Preview first and check the reasons. Removal is permanent. A worker must be `COMPLETED`
+with a review accepted at least 24 hours ago. Its daemon and child must have exited. The
+clone must be clean, including ignored files. Both the source HEAD and its local remote-tracking
+upstream must contain the reviewed commit. Squashed or copied changes can leave a clone
+ineligible. Reports, patches, state, logs and sessions stay on disk.
+
+`SHRIMP_PI_AUTO_CLEANUP=1` runs the same checks for that source repository during `spawn`.
+Do not set it on a repository the user has not agreed to clean.
 
 ## Rules
 
@@ -117,8 +135,6 @@ git -C /abs/path/to/repo merge --no-ff shrimp-pi/<id>     # or review/cherry-pic
   `milestone` skill that ships next to this one: it keeps the plan and gates every merge.
 - Workers have outbound network access but cannot see the user's home directory, the source
   repo, credentials, or other workers. Do not put secrets in task files.
-- Nothing is cleaned up automatically. When the user is finished with a worker, `stop` it; its
-  directory under `~/.local/state/shrimp-pi/workers/<id>` can be deleted after the branch is
-  merged or discarded. Ask before deleting work that was never merged.
+- Stop workers when finished. Use `cleanup --apply` only with user authorization for that repository.
 - If a command fails with `access_context_mismatch`, run it from the same environment (host,
   sandbox, user) that spawned the worker.

@@ -167,10 +167,49 @@ supervisor's call.
 | `list` | Summarise every worker in the state directory (JSON, including tool counts, last activity and flags). |
 | `ps [--all] [--json]` | For the person watching: one table row per worker with state, run time, tool calls, failures, last activity and a flag column. |
 | `watch [<id>] [--once]` | For the person watching: a live feed of every worker's tool calls (with repeats marked), replies, state changes and loop warnings. Read-only. |
+| `cleanup --repo <path> [--dry-run \| --apply] [--state-dir DIR]` | Preview (default) or delete only the `workspace/` of finished workers whose work is already merged into that repository. Never touches reports, logs, state or sessions. |
 
 Aliases exist for callers that prefer them (`spawn_worker`, `worker_status`, `steer_worker`,
 `wait_for_worker`, `review_worker`, `stop_worker`, `recover_worker`, `accept_worker`).
 `shrimp-pi help` documents every option.
+
+## Cleaning up private clones
+
+Preview a single repository first. Check each decision before applying it. Removal is permanent.
+
+```sh
+shrimp-pi cleanup --repo /path/to/repo --dry-run
+shrimp-pi cleanup --repo /path/to/repo --apply
+```
+
+Omitting both flags also previews. Use `--state-dir DIR` to select a different state root.
+The command reports one decision per worker in JSON.
+
+```json
+{"ok": true, "dryRun": true, "workers": [
+  {"workerId": "6f0c…", "action": "would_remove", "reason": "integrated"},
+  {"workerId": "7c01…", "action": "skip", "reason": "not_on_head_and_upstream"}
+]}
+```
+
+With `--apply`, a successful removal reports `removed`. Only the private `workspace/` directory
+and its local Git history are removed. Reports, patches, logs, state and sessions remain available.
+Keep the workspace idle while applying cleanup. A filesystem failure reports `error` and
+a nonzero exit code. Check for partial removal before retrying.
+
+A clone qualifies only when all of the following hold.
+
+- The worker is `COMPLETED`. Its supervisor accepted a review at least 24 hours ago.
+- The daemon and worker have exited and the workspace paths match the worker record.
+- The clone is still on its reviewed branch and commit. Modified, untracked or ignored files,
+  stashes, linked worktrees and extra history block removal.
+- The reviewed commit is reachable from both the source repository’s current HEAD and its
+  remote-tracking upstream. Cleanup checks local refs only. Run `git fetch` first if they may be stale.
+  Squashing, cherry-picking or copying edits can leave the original commit unreachable.
+  Those clones stay available for manual review.
+
+Set `SHRIMP_PI_AUTO_CLEANUP=1` to apply the same policy during `spawn` for the selected repository.
+Automatic cleanup is off by default. Failed, pending and unverified workers stay on disk.
 
 ## Configuration
 
@@ -217,8 +256,8 @@ Known limitations, stated plainly:
 - Host-side `git clone`/`checkout` of the repository you pass to `spawn` runs that repository's
   smudge filters like any local checkout would (hooks, external diff, textconv, fsmonitor, and
   user/system config are disabled for every bridge git invocation).
-- The bridge never merges, pushes, deletes, or cleans up. Branches, workspaces, logs and session
-  files stay on disk until you remove them.
+- The bridge never merges or pushes. [Opt-in cleanup](#cleaning-up-private-clones)
+  only removes eligible private clones.
 
 Independent Git review runs in a separate **read-only sandbox with networking disabled**.
 This also contains executable Git content filters configured by a worker. The original repository
